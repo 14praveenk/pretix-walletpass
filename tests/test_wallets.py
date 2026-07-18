@@ -6,7 +6,13 @@ from google.auth import jwt
 from pretix.base.forms import SECRET_REDACTED, SecretKeySettingsField
 from wallet.models import Barcode, BarcodeFormat, EventTicket
 
-from pretix_walletpass.apple import ModernPass, _apple_rgb, _wallet_setting
+from pretix_walletpass.apple import (
+    ModernPass,
+    _add_event_date_header,
+    _add_event_front_fields,
+    _apple_rgb,
+    _wallet_setting,
+)
 from pretix_walletpass.forms import SecretTextareaSettingsField
 from pretix_walletpass.google import GoogleWalletOutput, identifier_part, localized
 from pretix_walletpass.signals import register_wallet_settings
@@ -43,6 +49,39 @@ def test_sensitive_global_settings_are_masked_and_persisted_as_secrets():
     assert SECRET_REDACTED in field.widget.render("service_account", '{"secret": true}')
     assert field.has_changed('{"secret": true}', SECRET_REDACTED) is False
     field.run_validators(SECRET_REDACTED)
+
+
+def test_apple_event_date_uses_native_compact_header_formatting():
+    ticket = EventTicket()
+    starts = datetime(2026, 8, 15, 16, tzinfo=timezone.utc)
+
+    _add_event_date_header(ticket, starts, timezone.utc)
+
+    field = ticket.json_dict()["headerFields"][0]
+    assert field["value"] == "2026-08-15T16:00:00+00:00"
+    assert field["label"] == ""
+    assert field["dateStyle"] == "PKDateStyleMedium"
+    assert field["timeStyle"] == "PKDateStyleShort"
+    assert field["ignoresTimeZone"] is True
+    assert field["textAlignment"] == "PKTextAlignmentRight"
+
+
+def test_apple_hero_strip_layout_has_no_primary_text_overlay():
+    ticket = EventTicket()
+    starts = datetime(2026, 8, 15, 16, tzinfo=timezone.utc)
+
+    _add_event_front_fields(ticket, "Example Event", starts, timezone.utc, True)
+
+    assert ticket.json_dict().get("primaryFields") is None
+
+
+def test_apple_layout_keeps_event_name_without_hero_strip():
+    ticket = EventTicket()
+    starts = datetime(2026, 8, 15, 16, tzinfo=timezone.utc)
+
+    _add_event_front_fields(ticket, "Example Event", starts, timezone.utc, False)
+
+    assert ticket.json_dict()["primaryFields"][0]["value"] == "Example Event"
 
 
 def test_modern_apple_json_contains_current_and_legacy_keys():

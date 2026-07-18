@@ -15,7 +15,7 @@ from pretix.base.pdf import get_seat
 from pretix.base.ticketoutput import BaseTicketOutput
 from pretix.control.forms import ClearableBasenameFileInput
 from pretix.multidomain.urlreverse import build_absolute_uri
-from wallet.models import Barcode, BarcodeFormat, EventTicket, Location, Pass
+from wallet.models import Alignment, Barcode, BarcodeFormat, EventTicket, Location, Pass
 
 from pretix_walletpass.forms import PNGImageField
 
@@ -31,6 +31,26 @@ def _wallet_setting(settings, key, legacy_key, **kwargs):
     """Prefer this plugin's namespace, with a read-only upstream fallback."""
     value = settings.get(key, **kwargs)
     return value or settings.get(legacy_key, **kwargs)
+
+
+def _add_event_date_header(card, event_start, timezone):
+    """Use Wallet's native compact date-over-time header presentation."""
+    card.addHeaderField(
+        "eventDate",
+        event_start.astimezone(timezone).isoformat(),
+        "",
+    )
+    field = card.headerFields[-1]
+    field.dateStyle = "PKDateStyleMedium"
+    field.timeStyle = "PKDateStyleShort"
+    field.ignoresTimeZone = True
+    field.textAlignment = Alignment.RIGHT
+
+
+def _add_event_front_fields(card, event_name, event_start, timezone, has_strip):
+    _add_event_date_header(card, event_start, timezone)
+    if not has_strip:
+        card.addPrimaryField("eventName", str(event_name), gettext("Event"))
 
 
 class ModernPass(Pass):
@@ -311,6 +331,7 @@ class AppleWalletOutput(BaseTicketOutput):
 
         card = EventTicket()
         logo_file = self.event.settings.get("ticketoutput_modernapple_logo")
+        strip_file = self.event.settings.get("ticketoutput_modernapple_strip")
         logo_text = None if logo_file else str(order.event.organizer)
 
         program_times = list(order_position.item.program_times.all())
@@ -325,12 +346,7 @@ class AppleWalletOutput(BaseTicketOutput):
             else order_position.valid_until or ev.date_to
         )
 
-        card.addHeaderField(
-            "eventDate",
-            date_format(event_start.astimezone(tz), "SHORT_DATETIME_FORMAT"),
-            gettext("Starts"),
-        )
-        card.addPrimaryField("eventName", str(ev.name), gettext("Event"))
+        _add_event_front_fields(card, ev.name, event_start, tz, bool(strip_file))
 
         ticket = str(order_position.item.name)
         if order_position.variation:
@@ -360,6 +376,9 @@ class AppleWalletOutput(BaseTicketOutput):
                 date_format(ev.date_admission.astimezone(tz), "SHORT_DATETIME_FORMAT"),
                 gettext("Admission time"),
             )
+
+        if strip_file:
+            card.addBackField("eventName", str(ev.name), gettext("Event"))
 
         card.addBackField(
             "starts",
@@ -515,7 +534,6 @@ class AppleWalletOutput(BaseTicketOutput):
             )
         passfile.logoText = logo_text
 
-        strip_file = self.event.settings.get("ticketoutput_modernapple_strip")
         if strip_file:
             passfile.addFile("strip.png", default_storage.open(strip_file.name, "rb"))
 
