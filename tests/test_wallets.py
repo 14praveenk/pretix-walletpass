@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from django.utils.formats import date_format
 from google.auth import jwt
 from pretix.base.forms import SECRET_REDACTED, SecretKeySettingsField
 from wallet.models import Barcode, BarcodeFormat, EventTicket
@@ -59,8 +60,8 @@ def test_apple_event_date_uses_native_compact_header_formatting():
 
     field = ticket.json_dict()["headerFields"][0]
     assert field["value"] == "2026-08-15T16:00:00+00:00"
-    assert field["label"] == ""
-    assert field["dateStyle"] == "PKDateStyleMedium"
+    assert field["label"] == date_format(starts, "DATE_FORMAT")
+    assert field["dateStyle"] == "PKDateStyleNone"
     assert field["timeStyle"] == "PKDateStyleShort"
     assert field["ignoresTimeZone"] is True
     assert field["textAlignment"] == "PKTextAlignmentRight"
@@ -108,6 +109,8 @@ def test_modern_apple_json_contains_current_and_legacy_keys():
 
     assert data["barcode"]["format"] == "PKBarcodeFormatQR"
     assert data["barcodes"] == [data["barcode"]]
+    assert "altText" not in data["barcode"]
+    assert "altText" not in data["barcodes"][0]
     assert data["relevantDates"][0]["date"].startswith("2026-07-18")
     assert data["groupingIdentifier"] == "event-1"
     assert data["semantics"]["eventName"] == "Example Event"

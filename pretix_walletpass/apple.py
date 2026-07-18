@@ -35,13 +35,14 @@ def _wallet_setting(settings, key, legacy_key, **kwargs):
 
 def _add_event_date_header(card, event_start, timezone):
     """Use Wallet's native compact date-over-time header presentation."""
+    local_start = event_start.astimezone(timezone)
     card.addHeaderField(
         "eventDate",
-        event_start.astimezone(timezone).isoformat(),
-        "",
+        local_start.isoformat(),
+        date_format(local_start, "DATE_FORMAT"),
     )
     field = card.headerFields[-1]
-    field.dateStyle = "PKDateStyleMedium"
+    field.dateStyle = "PKDateStyleNone"
     field.timeStyle = "PKDateStyleShort"
     field.ignoresTimeZone = True
     field.textAlignment = Alignment.RIGHT
@@ -66,7 +67,10 @@ class ModernPass(Pass):
     def json_dict(self):
         data = super().json_dict()
         if self.barcode:
-            data["barcodes"] = [self.barcode.json_dict()]
+            barcode = dict(self.barcode.json_dict())
+            barcode.pop("altText", None)
+            data["barcode"] = barcode
+            data["barcodes"] = [dict(barcode)]
         if self.groupingIdentifier:
             data["groupingIdentifier"] = self.groupingIdentifier
         if self.relevantDates:
@@ -470,7 +474,6 @@ class AppleWalletOutput(BaseTicketOutput):
         passfile.barcode = Barcode(
             message=order_position.secret, format=BarcodeFormat.QR
         )
-        passfile.barcode.altText = order_position.secret
         start_iso = event_start.astimezone(tz).isoformat()
         end_iso = event_end.astimezone(tz).isoformat() if event_end else None
         passfile.relevantDate = start_iso  # Backwards compatibility for older iOS.
