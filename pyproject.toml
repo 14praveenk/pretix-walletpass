@@ -1,26 +1,28 @@
 [project]
-name = "pretix-passbook"
+name = "pretix-walletpass"
 dynamic = ["version"]
-description = "Passbook tickets for pretix"
+description = "Modern Apple Wallet and Google Wallet tickets for pretix"
 readme = "README.rst"
 requires-python = ">=3.9"
-license = {file = "LICENSE"}
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 keywords = ["pretix"]
 authors = [
     {name = "pretix team", email = "support@pretix.eu"},
     {name = "Tobias Kunze", email = "rixx@cutebit.de"},
+    {name = "Praveen"},
 ]
 maintainers = [
-    {name = "pretix team", email = "support@pretix.eu"},
+    {name = "Praveen"},
 ]
 
 dependencies = [
     "wallet-py3k",
-    "googlemaps",
+    "google-auth>=2.0",
 ]
 
 [project.entry-points."pretix.plugin"]
-passbook = "pretix_passbook:PretixPluginMeta"
+walletpass = "pretix_walletpass:PretixPluginMeta"
 
 [project.entry-points."distutils.commands"]
 build = "pretix_plugin_build.build:CustomBuild"
@@ -33,14 +35,14 @@ requires = [
 ]
 
 [project.urls]
-homepage = "https://github.com/pretix/pretix-passbook"
+homepage = "https://github.com/14praveenk/pretix-walletpass"
 
 [tool.setuptools]
 include-package-data = true
 
 [tool.setuptools.dynamic]
-version = {attr = "pretix_passbook.__version__"}
+version = {attr = "pretix_walletpass.__version__"}
 
 [tool.setuptools.packages.find]
-include = ["pretix*"]
+include = ["pretix_walletpass*"]
 namespaces = false

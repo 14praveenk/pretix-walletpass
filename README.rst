@@ -1,72 +1,95 @@
-pretix-passbook
-===============
+pretix-walletpass
+=================
 
-.. image:: https://img.shields.io/pypi/v/pretix-passbook.svg
-   :target: https://pypi.python.org/pypi/pretix-passbook
+Modern Apple Wallet and Google Wallet event tickets for `pretix`_. This project
+is a fork of `pretix-passbook`_ and keeps a completely separate Python package,
+Django app, pretix plugin entry point, output identifiers, static namespace, and
+settings namespace. You can therefore install and enable both plugins on the
+same pretix instance.
 
-.. image:: https://travis-ci.org/pretix/pretix-passbook.svg?branch=master
-   :target: https://travis-ci.org/pretix/pretix-passbook
+Features
+--------
 
-This is a plugin for `pretix`_. It allows to provide tickets in the passbook format supported by Apple Wallet and a
-number of Android apps.
+* A redesigned Apple Wallet event ticket with a hero strip, compact information
+  hierarchy, modern ``barcodes`` support, grouping, ``relevantDates``, semantic
+  event metadata, Retina artwork, and an optional sharing restriction.
+* A native Google Wallet event ticket with one-click redirect to Google's signed
+  save flow. The plugin creates the event-ticket class and object inside a signed
+  JWT, so no custom landing page is needed.
+* Stable per-event and per-position pass identifiers, QR codes compatible with
+  pretix check-in, seating, attendee, venue, schedule, and order details.
+* A compact Google payload fallback that respects Google's safe 1,800-character
+  signed-JWT guidance.
 
-Contributing
+Installation
 ------------
 
-If you like to contribute to this project, you are very welcome to do so. If you have any
-questions in the process, please do not hesitate to ask us.
+Install this project in the same virtual environment as pretix::
 
-Please note that we have a `Code of Conduct`_ in place that applies to all project contributions, including issues,
-pull requests, etc.
+    pip install git+https://github.com/14praveenk/pretix-walletpass.git
+    python -m pretix rebuild
+    systemctl restart pretix-web pretix-worker
 
-Development setup
-^^^^^^^^^^^^^^^^^
+The original plugin may remain installed as ``pretix-passbook``. This package is
+published as ``pretix-walletpass`` and registers as ``pretix_walletpass``.
+When the new Apple fields are blank, the plugin can read the original Passbook
+certificate settings, so existing instances do not need to duplicate secrets.
 
-1. Make sure that you have a working `pretix development setup`_.
+After installing, enable **Wallet Passes** in the event's Plugins page. Then
+enable **Modern Apple Wallet** and/or **Google Wallet** under ticket download
+formats.
 
-2. Clone this repository, eg to ``local/pretix-passbook``.
+Apple Wallet configuration
+--------------------------
 
-3. Activate the virtual environment you use for pretix development.
+In the global pretix settings, configure:
 
-4. Execute ``pip install -e .`` within this directory to register this application with pretix's plugin registry.
+* Apple Wallet team ID
+* Apple Wallet pass type ID
+* Pass certificate, private key, and current Apple WWDR CA certificate
+* Optional private-key password
 
-5. Execute ``make`` within this directory to compile translations.
+In the event ticket-output settings, upload a logo, icon, and optional wide hero
+strip. Choose brand, text, and label colors with sufficient contrast. The plugin
+automatically includes 2x/3x artwork unless you elect to upload pre-scaled files.
 
-6. Restart your local pretix server. You can now use the plugin from this repository for your events by enabling it in
-   the 'plugins' tab in the settings.
+Google Wallet configuration
+---------------------------
 
+1. Create or select a Google Wallet issuer in the Google Wallet Business Console.
+2. Create a Google Cloud service account and authorize its email in the issuer.
+3. Paste the numeric issuer ID and complete service-account JSON key into the
+   global pretix settings.
+4. Enable Google Wallet for the event and optionally choose an issuer label,
+   venue label, and background color.
 
-Generating Passbook keys and configuring them in pretix
--------------------------------------------------------
+For compatibility with the older ``pretix-wallets`` plugin, an existing
+``wallet_key_file`` and per-event issuer ID are used as read-only fallbacks when
+the new namespaced settings are blank.
 
-You can generate a key and CSR using::
+Google issuer accounts in demo mode can only issue passes to configured test
+users. Request publishing access in the Google Wallet Business Console before
+production use.
 
-    export CERT_NAME=pass-pretix
-    openssl genrsa -out $CERT_NAME.key 2048
-    openssl pkey -in $CERT_NAME.key -traditional > $CERT_NAME.key.pem
-    openssl req -new -key $CERT_NAME.key -out $CERT_NAME.csr
+Development
+-----------
 
-You can then request a certificate using that CSR in your `Apple developer account`_. You can then convert the downloaded certificate like this::
+Install the project in a pretix development environment::
 
-    openssl x509 -inform der -in $CERT_NAME.cer -out $CERT_NAME.pem
-    
-After generating the .pem file, upload it to pretix as passbook certificate.
-Make sure you have uploaded the key generated before (pass-pretix.key) and added the passbook CA of apple.
-Next add your Team ID in pretix and the passbook type id. The passbook type id is your identifier, as example pass.pretix.example. The Team ID can be found under "Organizational Unit" when opening the passbook certificate, e.g. with Keychain on MacOS.  
-If you have configured your private rsa key with a password you can provide it in pretix.
+    pip install -e .
+    make
 
-Click on Save.
-Enjoy!
+Run the focused unit tests with ``pytest`` and build a wheel with
+``python -m build``.
 
-License
--------
+License and attribution
+-----------------------
 
-Copyright 2016 Tobias 'rixx' Kunze and Raphael Michel
+Copyright 2016 Tobias 'rixx' Kunze and Raphael Michel.
+Modifications copyright 2026 Praveen.
 
-Released under the terms of the Apache License 2.0
+Released under the Apache License 2.0. See ``LICENSE``. This fork retains the
+upstream attribution and history.
 
-
-.. _Apple developer account: https://developer.apple.com/account/ios/certificate/
 .. _pretix: https://github.com/pretix/pretix
-.. _Code of Conduct: https://docs.pretix.eu/en/latest/development/contribution/codeofconduct.html
-.. _pretix development setup: https://docs.pretix.eu/en/latest/development/setup.html
+.. _pretix-passbook: https://github.com/pretix/pretix-passbook

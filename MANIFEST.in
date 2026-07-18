@@ -1,3 +1,2 @@
-recursive-include pretix_passbook/static *
-recursive-include pretix_passbook/templates *
-recursive-include pretix_passbook/locale *
+recursive-include pretix_walletpass/static *
+recursive-include pretix_walletpass/locale *

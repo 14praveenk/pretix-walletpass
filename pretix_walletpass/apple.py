@@ -17,14 +17,52 @@ from pretix.control.forms import ClearableBasenameFileInput
 from pretix.multidomain.urlreverse import build_absolute_uri
 from wallet.models import Barcode, BarcodeFormat, EventTicket, Location, Pass
 
-from pretix_passbook.forms import PNGImageField
+from pretix_walletpass.forms import PNGImageField
 
 
-class PassbookOutput(BaseTicketOutput):
-    identifier = "passbook"
-    verbose_name = "Passbook Tickets"
+def _apple_rgb(value):
+    if not value or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return value
+    red, green, blue = (int(value[i : i + 2], 16) for i in (1, 3, 5))
+    return f"rgb({red}, {green}, {blue})"
+
+
+def _wallet_setting(settings, key, legacy_key, **kwargs):
+    """Prefer this plugin's namespace, with a read-only upstream fallback."""
+    value = settings.get(key, **kwargs)
+    return value or settings.get(legacy_key, **kwargs)
+
+
+class ModernPass(Pass):
+    """Extend wallet-py3k with PassKit keys introduced after the library."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.groupingIdentifier = None
+        self.relevantDates = None
+        self.semantics = None
+        self.sharingProhibited = False
+
+    def json_dict(self):
+        data = super().json_dict()
+        if self.barcode:
+            data["barcodes"] = [self.barcode.json_dict()]
+        if self.groupingIdentifier:
+            data["groupingIdentifier"] = self.groupingIdentifier
+        if self.relevantDates:
+            data["relevantDates"] = self.relevantDates
+        if self.semantics:
+            data["semantics"] = self.semantics
+        if self.sharingProhibited:
+            data["sharingProhibited"] = True
+        return data
+
+
+class AppleWalletOutput(BaseTicketOutput):
+    identifier = "modernapple"
+    verbose_name = "Modern Apple Wallet"
     download_button_icon = "fa-mobile"
-    download_button_text = _("Wallet/Passbook")
+    download_button_text = _("Add to Apple Wallet")
     multi_download_enabled = False
 
     @property
@@ -68,7 +106,7 @@ class PassbookOutput(BaseTicketOutput):
                         help_text=_("Display size is {} x {} pixels.").format(58, 58),
                         widget=ClearableBasenameFileInput(
                             attrs={
-                                "data-display-dependency": "#id_ticketoutput_passbook_selfscale",
+                                "data-display-dependency": "#id_ticketoutput_modernapple_selfscale",
                             }
                         ),
                         required=False,
@@ -81,7 +119,7 @@ class PassbookOutput(BaseTicketOutput):
                         help_text=_("Display size is {} x {} pixels.").format(87, 87),
                         widget=ClearableBasenameFileInput(
                             attrs={
-                                "data-display-dependency": "#id_ticketoutput_passbook_selfscale",
+                                "data-display-dependency": "#id_ticketoutput_modernapple_selfscale",
                             }
                         ),
                         required=False,
@@ -108,7 +146,7 @@ class PassbookOutput(BaseTicketOutput):
                         help_text=_("Display size is {} x {} pixels.").format(320, 100),
                         widget=ClearableBasenameFileInput(
                             attrs={
-                                "data-display-dependency": "#id_ticketoutput_passbook_selfscale",
+                                "data-display-dependency": "#id_ticketoutput_modernapple_selfscale",
                             }
                         ),
                         required=False,
@@ -121,54 +159,52 @@ class PassbookOutput(BaseTicketOutput):
                         help_text=_("Display size is {} x {} pixels.").format(480, 150),
                         widget=ClearableBasenameFileInput(
                             attrs={
-                                "data-display-dependency": "#id_ticketoutput_passbook_selfscale",
+                                "data-display-dependency": "#id_ticketoutput_modernapple_selfscale",
                             }
                         ),
                         required=False,
                     ),
                 ),
                 (
-                    "background",
+                    "strip",
                     PNGImageField(
-                        label=_("Pass background image"),
+                        label=_("Event hero strip"),
                         help_text="%s %s"
                         % (
-                            _("Display size is {} x {} pixels.").format(180, 220),
+                            _("Display size is {} x {} pixels.").format(375, 98),
                             _(
-                                "We suggest an upload size of {} x {} pixels to support retina displays. "
-                                "Please note: iOS Wallet seems to ignore custom text color and uses white text "
-                                "if a background image is used. Please use a dark background "
-                                "image to provide sufficient text contrast."
-                            ).format(540, 660),
+                                "Use a wide, high-contrast image. We suggest {} x {} pixels "
+                                "to support Retina displays."
+                            ).format(1125, 294),
                         ),
                         required=False,
                     ),
                 ),
                 (
-                    "background2x",
+                    "strip2x",
                     PNGImageField(
-                        label=_("Pass background image for Retina {}x displays").format(
+                        label=_("Event hero strip for Retina {}x displays").format(
                             2
                         ),
-                        help_text=_("Display size is {} x {} pixels.").format(360, 440),
+                        help_text=_("Display size is {} x {} pixels.").format(750, 196),
                         widget=ClearableBasenameFileInput(
                             attrs={
-                                "data-display-dependency": "#id_ticketoutput_passbook_selfscale",
+                                "data-display-dependency": "#id_ticketoutput_modernapple_selfscale",
                             }
                         ),
                         required=False,
                     ),
                 ),
                 (
-                    "background3x",
+                    "strip3x",
                     PNGImageField(
-                        label=_("Pass background image for Retina {}x displays").format(
+                        label=_("Event hero strip for Retina {}x displays").format(
                             3
                         ),
-                        help_text=_("Display size is {} x {} pixels.").format(540, 660),
+                        help_text=_("Display size is {} x {} pixels.").format(1125, 294),
                         widget=ClearableBasenameFileInput(
                             attrs={
-                                "data-display-dependency": "#id_ticketoutput_passbook_selfscale",
+                                "data-display-dependency": "#id_ticketoutput_modernapple_selfscale",
                             }
                         ),
                         required=False,
@@ -178,9 +214,7 @@ class PassbookOutput(BaseTicketOutput):
                     "bg_color",
                     forms.CharField(
                         label=_("Background color"),
-                        help_text=_(
-                            "If you use a background image, the background color will have no effect."
-                        ),
+                        help_text=_("Use a brand color with strong text contrast."),
                         validators=[
                             RegexValidator(
                                 regex="^#[0-9a-fA-F]{6}$",
@@ -202,9 +236,7 @@ class PassbookOutput(BaseTicketOutput):
                     "fg_color",
                     forms.CharField(
                         label=_("Text color"),
-                        help_text=_(
-                            "If you use a background image, iOS Wallet ignores the custom text color."
-                        ),
+                        help_text=_("Color used for the main values on the pass."),
                         validators=[
                             RegexValidator(
                                 regex="^#[0-9a-fA-F]{6}$",
@@ -259,6 +291,16 @@ class PassbookOutput(BaseTicketOutput):
                         required=False,
                     ),
                 ),
+                (
+                    "sharing_prohibited",
+                    forms.BooleanField(
+                        label=_("Hide Apple's pass sharing button"),
+                        help_text=_(
+                            "This discourages casual sharing but does not prevent screenshots."
+                        ),
+                        required=False,
+                    ),
+                ),
             ]
         )
 
@@ -268,55 +310,33 @@ class PassbookOutput(BaseTicketOutput):
         tz = order.event.timezone
 
         card = EventTicket()
+        logo_file = self.event.settings.get("ticketoutput_modernapple_logo")
+        logo_text = None if logo_file else str(order.event.organizer)
 
-        # The following lines define the ticket header, i.e. what is visible when the ticket is collapsed
-        # in the stack of tickets. We differentiate these cases:
-        #
-        # 1. If there is no custom logo, we always show
-        #    [ PRETIX LOGO ]  [ EVENT TITLE ]
-        #    to make sure you can tell the ticket apart from other pretix tickets. In an event series
-        #    we'll also add the date to the event title.
-        #
-        #  2. If there is a custom logo and we're in an event series or have a custom admission time, we show
-        #    [ CUSTOM LOGO ]                    [ EVENT ADMISSION ]
-        #    to make sure you can tell the ticket apart from other tickets from the same entity.
-        #
-        #  3. If there is a custom logo and we're not in an event series and do not custom admission time, we show
-        #    [ CUSTOM LOGO ]
+        program_times = list(order_position.item.program_times.all())
+        event_start = (
+            min(pt.start for pt in program_times)
+            if program_times
+            else order_position.valid_from or ev.date_from
+        )
+        event_end = (
+            max(pt.end for pt in program_times)
+            if program_times
+            else order_position.valid_until or ev.date_to
+        )
 
-        logo_file = self.event.settings.get("ticketoutput_passbook_logo")
-        if logo_file:
-            logo_text = None
-
-            if order.event.has_subevents or ev.date_admission:
-                if ev.date_admission:
-                    card.addHeaderField(
-                        "doorsAdmissionHeader",
-                        date_format(
-                            ev.date_admission.astimezone(tz), "SHORT_DATETIME_FORMAT"
-                        ),
-                        gettext("Admission time"),
-                    )
-                else:
-                    card.addHeaderField(
-                        "doorsAdmissionHeader",
-                        ev.get_date_from_display(tz, short=True),
-                        gettext("Begin"),
-                    )
-        else:
-            logo_text = str(ev.name)
-            if order.event.has_subevents:
-                logo_text += f" ({ev.get_date_from_display(tz, short=True)})"
-
-        # Ticket content
-
+        card.addHeaderField(
+            "eventDate",
+            date_format(event_start.astimezone(tz), "SHORT_DATETIME_FORMAT"),
+            gettext("Starts"),
+        )
         card.addPrimaryField("eventName", str(ev.name), gettext("Event"))
 
         ticket = str(order_position.item.name)
         if order_position.variation:
             ticket += " - " + str(order_position.variation)
 
-        card.addSecondaryField("ticket", ticket, gettext("Product"))
+        card.addSecondaryField("ticket", ticket, gettext("Ticket"))
 
         if ev.seating_plan_id is not None:
             seat = get_seat(order_position)
@@ -328,8 +348,11 @@ class PassbookOutput(BaseTicketOutput):
                 )
         elif order_position.attendee_name:
             card.addAuxiliaryField(
-                "name", order_position.attendee_name, gettext("Attendee name")
+                "name", order_position.attendee_name, gettext("Attendee")
             )
+
+        if str(ev.location):
+            card.addAuxiliaryField("venue", str(ev.location), gettext("Venue"))
 
         if ev.date_admission:
             card.addBackField(
@@ -338,62 +361,17 @@ class PassbookOutput(BaseTicketOutput):
                 gettext("Admission time"),
             )
 
-        program_times = order_position.item.program_times.all()
-        if program_times:
-            min_start = min(pt.start for pt in program_times)
-            max_end = max(pt.end for pt in program_times)
-            card.addAuxiliaryField(
-                "doorsOpen", date_format(min_start.astimezone(tz), "SHORT_DATETIME_FORMAT"), gettext("From")
+        card.addBackField(
+            "starts",
+            date_format(event_start.astimezone(tz), "SHORT_DATETIME_FORMAT"),
+            gettext("Starts"),
+        )
+        if event_end:
+            card.addBackField(
+                "ends",
+                date_format(event_end.astimezone(tz), "SHORT_DATETIME_FORMAT"),
+                gettext("Ends"),
             )
-            if ev.seating_plan_id:
-                card.addBackField(
-                    "doorsClose", date_format(max_end.astimezone(tz), "SHORT_DATETIME_FORMAT"), gettext("To")
-                )
-            else:
-                card.addAuxiliaryField(
-                    "doorsClose", date_format(max_end.astimezone(tz), "SHORT_DATETIME_FORMAT"), gettext("To")
-                )
-        else:
-            if order_position.valid_from:
-                card.addAuxiliaryField(
-                    "doorsOpen",
-                    date_format(
-                        order_position.valid_from.astimezone(tz), "SHORT_DATETIME_FORMAT"
-                    ),
-                    gettext("From"),
-                )
-            else:
-                card.addAuxiliaryField(
-                    "doorsOpen", ev.get_date_from_display(tz, short=True), gettext("From")
-                )
-            if order_position.valid_until:
-                if ev.seating_plan_id:
-                    card.addBackField(
-                        "doorsClose",
-                        date_format(
-                            order_position.valid_until.astimezone(tz),
-                            "SHORT_DATETIME_FORMAT",
-                        ),
-                        gettext("To"),
-                    )
-                else:
-                    card.addAuxiliaryField(
-                        "doorsClose",
-                        date_format(
-                            order_position.valid_until.astimezone(tz),
-                            "SHORT_DATETIME_FORMAT",
-                        ),
-                        gettext("To"),
-                    )
-            elif order.event.settings.show_date_to and ev.date_to:
-                if ev.seating_plan_id:
-                    card.addBackField(
-                        "doorsClose", ev.get_date_to_display(tz, short=True), gettext("To")
-                    )
-                else:
-                    card.addAuxiliaryField(
-                        "doorsClose", ev.get_date_to_display(tz, short=True), gettext("To")
-                    )
 
         if order_position.attendee_name:
             card.addBackField(
@@ -434,7 +412,7 @@ class PassbookOutput(BaseTicketOutput):
             )
 
         try:
-            backfieldprop = order_position.item.meta_data.get("pretix_passbook_backfield")
+            backfieldprop = order_position.item.meta_data.get("pretix_walletpass_backfield")
 
             if backfieldprop:
                 card.addBackField(
@@ -445,11 +423,19 @@ class PassbookOutput(BaseTicketOutput):
         except ItemMetaValue.DoesNotExist:
             pass
 
-        passfile = Pass(
+        passfile = ModernPass(
             card,
-            passTypeIdentifier=order.event.settings.passbook_pass_type_id,
+            passTypeIdentifier=_wallet_setting(
+                order.event.settings,
+                "walletpass_apple_pass_type_id",
+                "passbook_pass_type_id",
+            ),
             organizationName=str(ev.name),
-            teamIdentifier=order.event.settings.passbook_team_id,
+            teamIdentifier=_wallet_setting(
+                order.event.settings,
+                "walletpass_apple_team_id",
+                "passbook_team_id",
+            ),
         )
 
         passfile.serialNumber = "%s-%s-%s-%d" % (
@@ -466,135 +452,126 @@ class PassbookOutput(BaseTicketOutput):
             message=order_position.secret, format=BarcodeFormat.QR
         )
         passfile.barcode.altText = order_position.secret
+        start_iso = event_start.astimezone(tz).isoformat()
+        end_iso = event_end.astimezone(tz).isoformat() if event_end else None
+        passfile.relevantDate = start_iso  # Backwards compatibility for older iOS.
+        passfile.relevantDates = (
+            [{"startDate": start_iso, "endDate": end_iso}]
+            if end_iso
+            else [{"date": start_iso}]
+        )
+        if end_iso:
+            # wallet-py3k retains this misspelled attribute name internally.
+            passfile.exprirationDate = end_iso
 
-        date_from_local_time = ev.date_from.astimezone(tz)
-        date_to_local_time = ev.date_to.astimezone(tz) if ev.date_to else None
+        passfile.groupingIdentifier = "{}-{}-{}".format(
+            order.event.organizer.slug, order.event.slug, ev.pk
+        )
+        passfile.sharingProhibited = self.settings.get(
+            "sharing_prohibited", as_type=bool
+        )
+        passfile.suppressStripShine = True
 
-        if (
-            order_position.valid_until
-            and order_position.valid_from
-            and order_position.valid_from.astimezone(tz).date()
-            != order_position.valid_until.astimezone(tz)
-        ):
-            # note: exprirationDate is a typo in the underlying wallet-library
-            passfile.exprirationDate = order_position.valid_until.astimezone(
-                tz
-            ).isoformat()
-        elif order_position.valid_from:
-            passfile.relevantDate = order_position.valid_from.astimezone(tz).isoformat()
-            if order_position.valid_until:
-                # note: exprirationDate is a typo in the underlying wallet-library
-                passfile.exprirationDate = order_position.valid_until.astimezone(
-                    tz
-                ).isoformat()
-        elif (
-            order.event.settings.show_date_to
-            and date_to_local_time
-            and date_to_local_time.date() != date_from_local_time.date()
-        ):
-            # note: exprirationDate is a typo in the underlying wallet-library
-            passfile.exprirationDate = date_to_local_time.isoformat()
-        else:
-            passfile.relevantDate = date_from_local_time.isoformat()
+        latitude = self.settings.get("latitude")
+        longitude = self.settings.get("longitude")
+        if latitude is None:
+            latitude = getattr(ev, "geo_lat", None)
+        if longitude is None:
+            longitude = getattr(ev, "geo_lon", None)
+        if latitude is not None and longitude is not None:
+            passfile.locations = [Location(latitude, longitude)]
 
-        if (
-            self.event.settings.passbook_latitude
-            and self.event.settings.passbook_longitude
-        ):
-            passfile.locations = [
-                Location(
-                    self.event.settings.passbook_latitude,
-                    self.event.settings.passbook_longitude,
-                )
-            ]
-        elif (
-            order_position.subevent
-            and order_position.subevent.geo_lat
-            and order_position.subevent.geo_lon
-        ):
-            passfile.locations = [
-                Location(
-                    order_position.subevent.geo_lat, order_position.subevent.geo_lon
-                )
-            ]
-        elif self.event.geo_lat and self.event.geo_lon:
-            passfile.locations = [Location(self.event.geo_lat, self.event.geo_lon)]
+        semantics = {
+            "eventName": str(ev.name),
+            "eventStartDate": start_iso,
+            "admissionLevel": ticket,
+        }
+        if end_iso:
+            semantics["eventEndDate"] = end_iso
+        if order_position.attendee_name:
+            semantics["attendeeName"] = order_position.attendee_name
+        if str(ev.location):
+            semantics["venueName"] = str(ev.location)
+        if latitude is not None and longitude is not None:
+            semantics["venueLocation"] = {
+                "latitude": float(latitude),
+                "longitude": float(longitude),
+            }
+        passfile.semantics = semantics
 
-        icon_file = self.event.settings.get("ticketoutput_passbook_icon")
+        icon_file = self.event.settings.get("ticketoutput_modernapple_icon")
         if icon_file:
             passfile.addFile("icon.png", default_storage.open(icon_file.name, "rb"))
         else:
             passfile.addFile(
-                "icon.png", open(finders.find("pretix_passbook/icon.png"), "rb")
+                "icon.png", open(finders.find("pretix_walletpass/icon.png"), "rb")
             )
 
         if logo_file:
             passfile.addFile("logo.png", default_storage.open(logo_file.name, "rb"))
         else:
             passfile.addFile(
-                "logo.png", open(finders.find("pretix_passbook/logo.png"), "rb")
+                "logo.png", open(finders.find("pretix_walletpass/logo.png"), "rb")
             )
         passfile.logoText = logo_text
 
-        bg_file = self.event.settings.get("ticketoutput_passbook_background")
-        if bg_file:
-            passfile.addFile("background.png", default_storage.open(bg_file.name, "rb"))
+        strip_file = self.event.settings.get("ticketoutput_modernapple_strip")
+        if strip_file:
+            passfile.addFile("strip.png", default_storage.open(strip_file.name, "rb"))
 
-        if self.event.settings.get("ticketoutput_passbook_selfscale"):
-            icon2x_file = self.event.settings.get("ticketoutput_passbook_icon2x")
+        if self.event.settings.get("ticketoutput_modernapple_selfscale"):
+            icon2x_file = self.event.settings.get("ticketoutput_modernapple_icon2x")
             if icon2x_file:
                 passfile.addFile(
                     "icon@2x.png", default_storage.open(icon2x_file.name, "rb")
                 )
 
-            icon3x_file = self.event.settings.get("ticketoutput_passbook_icon3x")
+            icon3x_file = self.event.settings.get("ticketoutput_modernapple_icon3x")
             if icon3x_file:
                 passfile.addFile(
                     "icon@3x.png", default_storage.open(icon3x_file.name, "rb")
                 )
 
-            logo2x_file = self.event.settings.get("ticketoutput_passbook_logo2x")
+            logo2x_file = self.event.settings.get("ticketoutput_modernapple_logo2x")
             if logo2x_file:
                 passfile.addFile(
                     "logo@2x.png", default_storage.open(logo2x_file.name, "rb")
                 )
 
-            logo3x_file = self.event.settings.get("ticketoutput_passbook_logo3x")
+            logo3x_file = self.event.settings.get("ticketoutput_modernapple_logo3x")
             if logo3x_file:
                 passfile.addFile(
                     "logo@3x.png", default_storage.open(logo3x_file.name, "rb")
                 )
 
-            bg2x_file = self.event.settings.get("ticketoutput_passbook_background2x")
-            if bg2x_file:
+            strip2x_file = self.event.settings.get("ticketoutput_modernapple_strip2x")
+            if strip2x_file:
                 passfile.addFile(
-                    "background2x.png", default_storage.open(bg2x_file.name, "rb")
+                    "strip@2x.png", default_storage.open(strip2x_file.name, "rb")
                 )
 
-            bg3x_file = self.event.settings.get("ticketoutput_passbook_background3x")
-            if bg3x_file:
+            strip3x_file = self.event.settings.get("ticketoutput_modernapple_strip3x")
+            if strip3x_file:
                 passfile.addFile(
-                    "background@3x.png", default_storage.open(bg3x_file.name, "rb")
+                    "strip@3x.png", default_storage.open(strip3x_file.name, "rb")
                 )
         try:
-            thumnailprop = order_position.item.meta_data.get("pretix_passbook_thumbnail")
+            thumnailprop = order_position.item.meta_data.get("pretix_walletpass_thumbnail")
 
-            if thumnailprop and re.match(r"(\d+/)?pub/", thumnailprop):
+            if (
+                not strip_file
+                and thumnailprop
+                and re.match(r"(\d+/)?pub/", thumnailprop)
+            ):
                 passfile.addFile(
                     "thumbnail.png", default_storage.open(thumnailprop, "rb")
                 )
         except ItemMetaValue.DoesNotExist:
             pass
 
-        passfile.backgroundColor = self.event.settings.get(
-            "ticketoutput_passbook_bg_color"
-        )
-        passfile.foregroundColor = self.event.settings.get(
-            "ticketoutput_passbook_fg_color"
-        )
-        passfile.labelColor = self.event.settings.get(
-            "ticketoutput_passbook_label_color"
-        )
+        passfile.backgroundColor = _apple_rgb(self.settings.get("bg_color"))
+        passfile.foregroundColor = _apple_rgb(self.settings.get("fg_color"))
+        passfile.labelColor = _apple_rgb(self.settings.get("label_color"))
         return passfile
 
     def generate(self, order_position: OrderPosition) -> Tuple[str, str, str]:
@@ -608,26 +585,45 @@ class PassbookOutput(BaseTicketOutput):
             tempfile.NamedTemporaryFile("wb") as cafile,  # , encoding="utf-8"
         ):
             certfile.write(
-                order.event.settings.get(
-                    "passbook_certificate_file", as_type=File, binary_file=True
+                _wallet_setting(
+                    order.event.settings,
+                    "walletpass_apple_certificate_file",
+                    "passbook_certificate_file",
+                    as_type=File,
+                    binary_file=True,
                 ).read()
             )
             certfile.flush()
 
             cafile.write(
-                order.event.settings.get(
-                    "passbook_wwdr_certificate_file", as_type=File, binary_file=True
+                _wallet_setting(
+                    order.event.settings,
+                    "walletpass_apple_wwdr_certificate_file",
+                    "passbook_wwdr_certificate_file",
+                    as_type=File,
+                    binary_file=True,
                 ).read()
             )
             cafile.flush()
 
-            keyfile.write(order.event.settings.passbook_key)
+            keyfile.write(
+                _wallet_setting(
+                    order.event.settings,
+                    "walletpass_apple_key",
+                    "passbook_key",
+                )
+            )
             keyfile.flush()
             _pass = passfile.create(
                 certfile.name,
                 keyfile.name,
                 cafile.name,
-                order.event.settings.get("passbook_key_password", ""),
+                _wallet_setting(
+                    order.event.settings,
+                    "walletpass_apple_key_password",
+                    "passbook_key_password",
+                )
+                or "",
             )
 
         _pass.seek(0)

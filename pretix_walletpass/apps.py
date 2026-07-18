@@ -5,17 +5,19 @@ from django.utils.translation import gettext_lazy
 from . import __version__
 
 
-class PassbookApp(AppConfig):
-    name = "pretix_passbook"
-    verbose_name = "Passbook Tickets"
+class WalletPassApp(AppConfig):
+    name = "pretix_walletpass"
+    verbose_name = "Wallet Passes"
 
     class PretixPluginMeta:
-        name = gettext_lazy("Passbook Tickets")
-        author = "Tobias Kunze, Raphael Michel"
-        description = gettext_lazy("Provides passbook tickets for pretix")
+        name = gettext_lazy("Wallet Passes")
+        author = "Praveen; based on pretix-passbook by Tobias Kunze and Raphael Michel"
+        description = gettext_lazy(
+            "Provides modern Apple Wallet and Google Wallet event tickets"
+        )
         category = "FORMAT"
         visible = True
-        featured = True
+        featured = False
         version = __version__
         compatibility = "pretix>=2025.10.0.dev0"
 
