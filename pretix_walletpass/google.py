@@ -127,7 +127,8 @@ class GoogleWalletOutput(BaseTicketOutput):
                         help_text=_(
                             "Optional transparent header logo. Google recommends 1280 x "
                             "400 pixels (16:5). This replaces the circular logo and issuer "
-                            "name on supported devices."
+                            "name on supported devices. Upload a square logo as well for the "
+                            "best list and fallback presentation."
                         ),
                         required=False,
                     ),
@@ -215,7 +216,9 @@ class GoogleWalletOutput(BaseTicketOutput):
         asset = self.settings.get(key, as_type=File)
         if not asset:
             return None
-        storage_url = default_storage.url(getattr(asset, "name", str(asset)))
+        storage_url = getattr(asset, "url", None)
+        if not storage_url:
+            storage_url = default_storage.url(getattr(asset, "name", str(asset)))
         absolute_url = urljoin(f"{django_settings.SITE_URL}/", storage_url)
         if not absolute_url.lower().startswith("https://"):
             raise ImproperlyConfigured(
@@ -276,6 +279,34 @@ class GoogleWalletOutput(BaseTicketOutput):
             raise GoogleWalletAPIError(
                 "Could not connect to the Google Wallet API."
             ) from exc
+
+    def _apply_artwork(self, event_class: dict):
+        logo_uri = self._asset_url("logo")
+        wide_logo_uri = self._asset_url("wide_logo")
+        hero_uri = self._asset_url("hero")
+        additional_image_uri = self._asset_url("additional_image")
+
+        if logo_uri:
+            event_class["logo"] = google_image(logo_uri, "Event logo")
+        if wide_logo_uri:
+            wide_logo = google_image(wide_logo_uri, "Event logo")
+            event_class["wideLogo"] = wide_logo
+            # Google requires the regular logo whenever wideLogo is present. Reuse
+            # the uploaded wide artwork as a safe fallback instead of failing the
+            # ticket request; administrators can upload a square logo for best results.
+            if not logo_uri:
+                event_class["logo"] = wide_logo
+        if hero_uri:
+            event_class["heroImage"] = google_image(hero_uri, "Event artwork")
+        if additional_image_uri:
+            event_class["imageModulesData"] = [
+                {
+                    "id": "event-artwork",
+                    "mainImage": google_image(
+                        additional_image_uri, "Additional event artwork"
+                    ),
+                }
+            ]
 
     def _payloads(self, position: OrderPosition, issuer_id: str):
         order = position.order
@@ -356,25 +387,7 @@ class GoogleWalletOutput(BaseTicketOutput):
         if color:
             event_class["hexBackgroundColor"] = color
 
-        for key, payload_key, description in (
-            ("logo", "logo", "Event logo"),
-            ("wide_logo", "wideLogo", "Event logo"),
-            ("hero", "heroImage", "Event artwork"),
-        ):
-            uri = self._asset_url(key)
-            if uri:
-                event_class[payload_key] = google_image(uri, description)
-
-        additional_image_uri = self._asset_url("additional_image")
-        if additional_image_uri:
-            event_class["imageModulesData"] = [
-                {
-                    "id": "event-artwork",
-                    "mainImage": google_image(
-                        additional_image_uri, "Additional event artwork"
-                    ),
-                }
-            ]
+        self._apply_artwork(event_class)
 
         fine_print = str(self.settings.get("fine_print") or "").strip()
         if fine_print:

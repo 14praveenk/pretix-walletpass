@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from django.test import override_settings
 from django.utils.formats import date_format
 from google.auth import jwt
 from pretix.base.forms import SECRET_REDACTED, SecretKeySettingsField
@@ -157,6 +158,39 @@ def test_google_settings_include_custom_artwork():
     assert isinstance(fields["additional_image"], PNGImageField)
     assert "fine_print" in fields
     assert "website_url" in fields
+
+
+@override_settings(SITE_URL="https://tickets.example.com")
+def test_google_asset_url_uses_hierarkey_public_file_url():
+    class Settings:
+        def get(self, key, **kwargs):
+            return SimpleNamespace(
+                name="/var/pretix/data/media/pub/event/logo.png",
+                url="/media/pub/event/logo.png",
+            )
+
+    output = object.__new__(GoogleWalletOutput)
+    output.settings = Settings()
+
+    assert (
+        output._asset_url("logo")
+        == "https://tickets.example.com/media/pub/event/logo.png"
+    )
+
+
+def test_google_wide_logo_supplies_required_regular_logo_fallback():
+    output = object.__new__(GoogleWalletOutput)
+    output._asset_url = lambda key: (
+        "https://tickets.example.com/media/wide-logo.png"
+        if key == "wide_logo"
+        else None
+    )
+    event_class = {}
+
+    output._apply_artwork(event_class)
+
+    assert event_class["wideLogo"]["sourceUri"]["uri"].endswith("/wide-logo.png")
+    assert event_class["logo"] == event_class["wideLogo"]
 
 
 def test_google_api_upsert_inserts_missing_resource_with_full_payload():

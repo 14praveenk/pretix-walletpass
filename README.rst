@@ -66,7 +66,8 @@ Google Wallet configuration
    global pretix settings.
 4. Enable Google Wallet for the event and optionally choose an issuer label,
    venue label, background color, square or wide logo, hero artwork, an additional
-   details image, fine print, and an event website link.
+   details image, fine print, and an event website link. When a wide logo is
+   provided without a square logo, it is also used as the required logo fallback.
 
 The plugin synchronizes the complete class and ticket object before returning the
 Add to Google Wallet link. Replacing or clearing an event-level design setting is
