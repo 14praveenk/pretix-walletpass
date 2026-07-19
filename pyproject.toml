@@ -19,6 +19,7 @@ maintainers = [
 dependencies = [
     "wallet-py3k",
     "google-auth>=2.0",
+    "requests>=2.0",
 ]
 
 [project.entry-points."pretix.plugin"]

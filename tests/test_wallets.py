@@ -1,6 +1,7 @@
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from django.utils.formats import date_format
 from google.auth import jwt
@@ -14,7 +15,7 @@ from pretix_walletpass.apple import (
     _apple_rgb,
     _wallet_setting,
 )
-from pretix_walletpass.forms import SecretTextareaSettingsField
+from pretix_walletpass.forms import PNGImageField, SecretTextareaSettingsField
 from pretix_walletpass.google import GoogleWalletOutput, identifier_part, localized
 from pretix_walletpass.signals import register_wallet_settings
 
@@ -134,21 +135,56 @@ def test_apple_settings_can_reuse_upstream_passbook_credentials():
     )
 
 
-def test_google_wallet_jwt_has_event_class_and_object():
+def test_google_wallet_jwt_references_api_managed_object():
     output = object.__new__(GoogleWalletOutput)
-    event_class = {"id": "123.event", "eventName": localized("Event")}
-    event_object = {
-        "id": "123.ticket",
-        "classId": "123.event",
-        "state": "ACTIVE",
-    }
 
-    token = output._signed_token(FakeCredentials(), event_class, event_object)
+    token = output._signed_token(FakeCredentials(), "123.ticket")
     claims = jwt.decode(token, verify=False)
 
     assert claims["typ"] == "savetowallet"
-    assert claims["payload"]["eventTicketClasses"] == [event_class]
-    assert claims["payload"]["eventTicketObjects"] == [event_object]
+    assert "eventTicketClasses" not in claims["payload"]
+    assert claims["payload"]["eventTicketObjects"] == [{"id": "123.ticket"}]
+
+
+def test_google_settings_include_custom_artwork():
+    output = object.__new__(GoogleWalletOutput)
+
+    fields = output.settings_form_fields
+
+    assert isinstance(fields["logo"], PNGImageField)
+    assert isinstance(fields["wide_logo"], PNGImageField)
+    assert isinstance(fields["hero"], PNGImageField)
+    assert isinstance(fields["additional_image"], PNGImageField)
+    assert "fine_print" in fields
+    assert "website_url" in fields
+
+
+def test_google_api_upsert_inserts_missing_resource_with_full_payload():
+    class Response:
+        text = ""
+
+        def __init__(self, status_code, data=None):
+            self.status_code = status_code
+            self.data = data or {}
+
+        def json(self):
+            return self.data
+
+    output = object.__new__(GoogleWalletOutput)
+    session = Mock()
+    session.put.return_value = Response(404)
+    session.post.return_value = Response(200, {"id": "123.event"})
+    payload = {
+        "id": "123.event",
+        "issuerName": "Example",
+        "reviewStatus": "UNDER_REVIEW",
+    }
+
+    result = output._upsert_resource(session, "eventTicketClass", payload)
+
+    assert result == {"id": "123.event"}
+    assert session.put.call_args.kwargs["json"] is payload
+    assert session.post.call_args.kwargs["json"] is payload
 
 
 def test_google_identifiers_are_api_safe():
@@ -163,6 +199,9 @@ def test_google_event_payload_maps_pretix_ticket_data():
                 "issuer_name": "Example Tickets",
                 "venue_name": "Example Hall",
                 "bg_color": "#1D4ED8",
+                "fine_print": "Ticket terms",
+                "website_url": "https://tickets.example.com/event",
+                "website_label": "Event details",
             }.get(key, default)
 
     event = SimpleNamespace(
@@ -178,6 +217,7 @@ def test_google_event_payload_maps_pretix_ticket_data():
         date_to=datetime(2026, 7, 18, 21, tzinfo=timezone.utc),
         location="1 Example Street",
         seating_plan_id=None,
+        date_admission=None,
     )
     event.name = occurrence.name
     event.date_from = occurrence.date_from
@@ -202,11 +242,27 @@ def test_google_event_payload_maps_pretix_ticket_data():
     )
     output = object.__new__(GoogleWalletOutput)
     output.settings = Settings()
+    artwork = {
+        "logo": "https://tickets.example.com/media/logo.png",
+        "wide_logo": "https://tickets.example.com/media/wide-logo.png",
+        "hero": "https://tickets.example.com/media/hero.png",
+        "additional_image": "https://tickets.example.com/media/details.png",
+    }
+    output._asset_url = artwork.get
 
     event_class, event_object = output._payloads(position, "123456")
 
     assert event_class["id"] == "123456.pretix_3_7_event"
     assert event_class["venue"]["name"]["defaultValue"]["value"] == "Example Hall"
     assert event_object["barcode"]["value"] == "ticket-secret"
+    assert "alternateText" not in event_object["barcode"]
     assert event_object["ticketHolderName"] == "Ada Lovelace"
-    assert event_object["hexBackgroundColor"] == "#1D4ED8"
+    assert event_class["hexBackgroundColor"] == "#1D4ED8"
+    assert event_class["logo"]["sourceUri"]["uri"].endswith("/logo.png")
+    assert event_class["wideLogo"]["sourceUri"]["uri"].endswith("/wide-logo.png")
+    assert event_class["heroImage"]["sourceUri"]["uri"].endswith("/hero.png")
+    assert event_class["imageModulesData"][0]["mainImage"]["sourceUri"]["uri"].endswith(
+        "/details.png"
+    )
+    assert event_class["finePrint"]["defaultValue"]["value"] == "Ticket terms"
+    assert event_class["linksModuleData"]["uris"][0]["uri"].startswith("https://")

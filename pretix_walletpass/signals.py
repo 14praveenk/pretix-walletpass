@@ -112,5 +112,9 @@ for key in (
     "ticketoutput_modernapple_strip",
     "ticketoutput_modernapple_strip2x",
     "ticketoutput_modernapple_strip3x",
+    "ticketoutput_googlewallet_logo",
+    "ticketoutput_googlewallet_wide_logo",
+    "ticketoutput_googlewallet_hero",
+    "ticketoutput_googlewallet_additional_image",
 ):
     settings_hierarkey.add_default(key, None, File)
